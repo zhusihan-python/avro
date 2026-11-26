@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"strings"
 	"unsafe"
 )
@@ -278,20 +279,26 @@ func (r *Reader) ReadString() string {
 }
 
 func (r *Reader) readBytes(op string) []byte {
-	size := int(r.ReadLong())
-	if size < 0 {
-		fnName := "Read" + strings.ToTitle(op)
+	fnName := "Read" + strings.ToTitle(op)
+	size64 := r.ReadLong()
+	if size64 < 0 {
 		r.ReportError(fnName, "invalid "+op+" length")
 		return nil
 	}
-	if size == 0 {
+	if size64 == 0 {
 		return []byte{}
 	}
-	if maxSize := r.cfg.getMaxByteSliceSize(); maxSize > 0 && size > maxSize {
-		fnName := "Read" + strings.ToTitle(op)
+	if maxSize := r.cfg.getMaxByteSliceSize(); maxSize > 0 && size64 > int64(maxSize) {
 		r.ReportError(fnName, "size is greater than `Config.MaxByteSliceSize`")
 		return nil
 	}
+	// The size must fit the platform int before it is narrowed, which matters on
+	// 32-bit architectures when MaxByteSliceSize is disabled.
+	if size64 > math.MaxInt {
+		r.ReportError(fnName, op+" length is too big")
+		return nil
+	}
+	size := int(size64)
 
 	// The bytes are entirely in the buffer and of a reasonable size.
 	// Use the byte slab.
@@ -312,13 +319,40 @@ func (r *Reader) readBytes(op string) []byte {
 }
 
 // ReadBlockHeader reads a Block Header from the Reader.
+// It returns zeros and reports an error if the header's element count or byte size is
+// negative or cannot be represented as an int.
 func (r *Reader) ReadBlockHeader() (int64, int64) {
-	length := r.ReadLong()
-	if length < 0 {
-		size := r.ReadLong()
+	length, size := r.readBlockHeader()
+	return int64(length), int64(size)
+}
 
-		return -length, size
+// readBlockHeader reads a Block Header from the Reader, returning the element count and
+// byte size validated to be representable as ints. It returns zeros if they are not.
+func (r *Reader) readBlockHeader() (int, int) {
+	length := r.ReadLong()
+	// Check for too small value on 32-bit architecture and for math.MinInt on both
+	// 32- and 64-bit, which cannot be negated
+	if length <= math.MinInt {
+		r.ReportError("read block header", "block length is too small")
+		return 0, 0
+	}
+	if length > math.MaxInt {
+		r.ReportError("read block header", "block length is too big")
+		return 0, 0
+	}
+	if length >= 0 {
+		return int(length), 0
 	}
 
-	return length, 0
+	size := r.ReadLong()
+	if size < 0 {
+		r.ReportError("read block header", "block size is too small")
+		return 0, 0
+	}
+	if size > math.MaxInt {
+		r.ReportError("read block header", "block size is too big")
+		return 0, 0
+	}
+
+	return -int(length), int(size)
 }

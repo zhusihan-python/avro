@@ -97,8 +97,10 @@ func (r *Reader) ReadNext(schema Schema) any {
 		return obj
 	case Union:
 		types := schema.(*UnionSchema).Types()
-		idx := int(r.ReadLong())
-		if idx < 0 || idx > len(types)-1 {
+		// The index is compared as an int64 so it cannot be truncated to a valid index
+		// on 32-bit architectures
+		idx := r.ReadLong()
+		if idx < 0 || idx > int64(len(types)-1) {
 			r.ReportError("Read", "unknown union type")
 			return nil
 		}
@@ -127,29 +129,52 @@ func (r *Reader) ReadNext(schema Schema) any {
 }
 
 // ReadArrayCB reads an array with a callback per item.
+// It stops at the first item after which the Reader has an error.
 func (r *Reader) ReadArrayCB(fn func(*Reader) bool) {
+	limit := r.cfg.getMaxSliceAllocSize()
+	size := 0
 	for {
-		l, _ := r.ReadBlockHeader()
+		l, _ := r.readBlockHeader()
 		if l == 0 {
 			break
 		}
+		if l > limit-size {
+			r.ReportError("ReadArrayCB", "size is greater than `Config.MaxSliceAllocSize`")
+			return
+		}
+		size += l
+
 		for range l {
 			fn(r)
+			if r.Error != nil {
+				break
+			}
 		}
 	}
 }
 
 // ReadMapCB reads an array with a callback per item.
+// It stops at the first item after which the Reader has an error.
 func (r *Reader) ReadMapCB(fn func(*Reader, string) bool) {
+	limit := r.cfg.getMaxMapAllocSize()
+	size := 0
 	for {
-		l, _ := r.ReadBlockHeader()
+		l, _ := r.readBlockHeader()
 		if l == 0 {
 			break
 		}
+		if l > limit-size {
+			r.ReportError("ReadMapCB", "size is greater than `Config.MaxMapAllocSize`")
+			return
+		}
+		size += l
 
 		for range l {
 			field := r.ReadString()
 			fn(r, field)
+			if r.Error != nil {
+				break
+			}
 		}
 	}
 }

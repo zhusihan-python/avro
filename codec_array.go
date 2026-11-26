@@ -30,11 +30,16 @@ func decoderOfArray(d *decoderContext, arr *ArraySchema, typ reflect2.Type) ValD
 	sliceType := typ.(*reflect2.UnsafeSliceType)
 	decoder := decoderOfType(d, arr.Items(), sliceType.Elem())
 
-	return &arrayDecoder{typ: sliceType, decoder: decoder}
+	return &arrayDecoder{
+		typ:     sliceType,
+		maxLen:  maxSliceLen(sliceType.Type1().Elem().Size()),
+		decoder: decoder,
+	}
 }
 
 type arrayDecoder struct {
 	typ     *reflect2.UnsafeSliceType
+	maxLen  int
 	decoder ValDecoder
 }
 
@@ -47,18 +52,21 @@ func (d *arrayDecoder) Decode(ptr unsafe.Pointer, r *Reader) {
 	}
 
 	for {
-		l, _ := r.ReadBlockHeader()
+		l, _ := r.readBlockHeader()
 		if l == 0 {
 			break
 		}
 
 		start := size
-		size += int(l)
-
-		if size > r.cfg.getMaxSliceAllocSize() {
+		if l > r.cfg.getMaxSliceAllocSize()-size {
 			r.ReportError("decode array", "size is greater than `Config.MaxSliceAllocSize`")
 			return
 		}
+		if l > d.maxLen-size {
+			r.ReportError("decode array", "size is greater than the platform allocation limit")
+			return
+		}
+		size += l
 
 		sliceType.UnsafeGrow(ptr, size)
 

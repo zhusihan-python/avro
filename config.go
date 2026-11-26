@@ -10,6 +10,8 @@ import (
 
 const (
 	defaultMaxByteSliceSize = 1_048_576 // 1 MiB
+
+	defaultMaxAllocEntries = 1_048_576 // 1 Mi entries, for arrays and maps
 )
 
 // DefaultConfig is the default API.
@@ -52,10 +54,17 @@ type Config struct {
 	// If this size is exceeded, the Reader returns an error. This can be disabled by setting a negative number.
 	MaxByteSliceSize int
 
-	// MaxSliceAllocSize is the maximum size that the decoder will allocate, set to the max heap
-	// allocation size by default.
-	// If this size is exceeded, the decoder returns an error.
+	// MaxSliceAllocSize is the maximum number of entries the decoder will read into an array,
+	// counted cumulatively over the array's blocks, defaulting to 1Mi (1,048,576) entries.
+	// If this number is exceeded, the decoder returns an error. This can be disabled by setting
+	// a negative number, in which case only the platform allocation limits apply.
 	MaxSliceAllocSize int
+
+	// MaxMapAllocSize is the maximum number of entries the decoder will read into a map,
+	// counted cumulatively over the map's blocks, defaulting to 1Mi (1,048,576) entries.
+	// If this number is exceeded, the decoder returns an error. This can be disabled by setting
+	// a negative number, in which case only the platform allocation limits apply.
+	MaxMapAllocSize int
 }
 
 // Freeze makes the configuration immutable.
@@ -299,8 +308,33 @@ func (c *frozenConfig) getMaxByteSliceSize() int {
 
 func (c *frozenConfig) getMaxSliceAllocSize() int {
 	size := c.config.MaxSliceAllocSize
-	if size > maxAllocSize || size <= 0 {
+	if size == 0 {
+		return defaultMaxAllocEntries
+	}
+	if size < 0 || size > maxAllocSize {
 		return maxAllocSize
 	}
 	return size
+}
+
+func (c *frozenConfig) getMaxMapAllocSize() int {
+	size := c.config.MaxMapAllocSize
+	if size == 0 {
+		return defaultMaxAllocEntries
+	}
+	if size < 0 || size > maxAllocSize {
+		return maxAllocSize
+	}
+	return size
+}
+
+// maxSliceLen returns the largest number of entries of elements of the given size that
+// the decoder will grow a slice to. Growing a slice may overshoot the requested capacity
+// by up to 2x, so the entries must fit in half of the maximum allocation size.
+func maxSliceLen(elemSize uintptr) int {
+	max := uintptr(maxAllocSize) / 2
+	if elemSize <= 1 {
+		return int(max)
+	}
+	return int(max / elemSize)
 }

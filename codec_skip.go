@@ -141,19 +141,31 @@ type sliceSkipDecoder struct {
 }
 
 func (d *sliceSkipDecoder) Decode(_ unsafe.Pointer, r *Reader) {
+	size := 0
 	for {
-		l, size := r.ReadBlockHeader()
+		l, byteSize := r.readBlockHeader()
 		if l == 0 {
 			break
 		}
 
-		if size > 0 {
-			r.SkipNBytes(int(size))
+		if byteSize > 0 {
+			r.SkipNBytes(byteSize)
 			continue
 		}
 
+		// Blocks without a byte size skip every entry, so they are limited like an
+		// array that is decoded into memory.
+		if l > r.cfg.getMaxSliceAllocSize()-size {
+			r.ReportError("skip array", "size is greater than `Config.MaxSliceAllocSize`")
+			return
+		}
+		size += l
+
 		for range l {
 			d.decoder.Decode(nil, r)
+			if r.Error != nil {
+				break
+			}
 		}
 	}
 }
@@ -172,20 +184,32 @@ type mapSkipDecoder struct {
 }
 
 func (d *mapSkipDecoder) Decode(_ unsafe.Pointer, r *Reader) {
+	size := 0
 	for {
-		l, size := r.ReadBlockHeader()
+		l, byteSize := r.readBlockHeader()
 		if l == 0 {
 			break
 		}
 
-		if size > 0 {
-			r.SkipNBytes(int(size))
+		if byteSize > 0 {
+			r.SkipNBytes(byteSize)
 			continue
 		}
+
+		// Blocks without a byte size skip every entry, so they are limited like a
+		// map that is decoded into memory.
+		if l > r.cfg.getMaxMapAllocSize()-size {
+			r.ReportError("skip map", "size is greater than `Config.MaxMapAllocSize`")
+			return
+		}
+		size += l
 
 		for range l {
 			r.SkipString()
 			d.decoder.Decode(nil, r)
+			if r.Error != nil {
+				break
+			}
 		}
 	}
 }

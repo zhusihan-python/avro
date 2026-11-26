@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 
 	"github.com/hamba/avro/v2"
@@ -201,7 +202,11 @@ func (d *Decoder) readBlock() int64 {
 	}
 
 	count := d.reader.ReadLong()
-	size := d.reader.ReadLong()
+	size, ok := blockSize(d.reader.ReadLong())
+	if !ok {
+		d.reader.ReportError("ocf decoder: read block", "invalid block size")
+		return 0
+	}
 
 	// Read the blocks data
 	switch {
@@ -230,6 +235,15 @@ func (d *Decoder) readBlock() int64 {
 	}
 
 	return count
+}
+
+// blockSize validates the encoded size of a block's data, which must not be negative and
+// must be representable as an int to be read into memory.
+func blockSize(size int64) (int, bool) {
+	if size < 0 || size > math.MaxInt {
+		return 0, false
+	}
+	return int(size), true
 }
 
 type encoderConfig struct {
@@ -627,7 +641,7 @@ func skipToEnd(reader *avro.Reader, sync [16]byte) error {
 			return nil
 		}
 		size := reader.ReadLong()
-		reader.SkipNBytes(int(size))
+		reader.SkipNBytesInt64(size)
 		if reader.Error != nil {
 			return reader.Error
 		}
